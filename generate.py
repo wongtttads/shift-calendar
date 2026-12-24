@@ -23,7 +23,8 @@ HOLIDAY_URL = "https://raw.githubusercontent.com/NateScarlet/holiday-cn/master/{
 
 DEFAULT_CONFIG = {
     "title": "上二休二 班表",
-    "start_date": "2026-08-27",          # 第一个全天班日期
+    "start_date": "2026-08-27",          # 轮班锚点日期(已知全天班,用于计算周期相位)
+    "display_start_date": None,          # 日历输出起始日期(为空则默认等同 start_date)
     "years": 1,                          # 生成跨度(年):至少覆盖到今天+1年(滚动)
     "full_shift_cancel_on_holiday": False,  # 全天班铁打不动,任何节假日照常上班
     "admin_shift_cancel_on_holiday": True,  # 行政班遇法定放假日取消
@@ -96,27 +97,32 @@ def phase_on(start, d):
 
 
 def generate(cfg):
-    start = date.fromisoformat(cfg["start_date"])
-    # 滚动生成:结束日期 = max(起始+years年, 今天+1年+缓冲),保证订阅永不"断档"
+    anchor = date.fromisoformat(cfg["start_date"])
+    display_start = (
+        date.fromisoformat(cfg["display_start_date"])
+        if cfg.get("display_start_date")
+        else anchor
+    )
+    # 滚动生成:结束日期 = max(起始+years年, 今天+1年半),保证订阅永不"断档"
     span_days = cfg["years"] * 365 + 2
-    end = start + timedelta(days=span_days)
+    end = max(anchor, display_start) + timedelta(days=span_days)
     today = date.today()
     min_end = today + timedelta(days=365 + 180)  # 至少未来一年半
     if end < min_end:
         end = min_end
-    total_days = (end - start).days
+    total_days = (end - display_start).days
     off_days = set()
     work_extra = set()
     # 覆盖跨度内【所有】年份(可能跨 3 个年份,不能只取首尾年份)
-    for y in range(start.year, end.year + 1):
+    for y in range(display_start.year, end.year + 1):
         o, w = fetch_holidays(y)
         off_days |= o
         work_extra |= w
 
     events = []  # (date, kind)
     for i in range(total_days):
-        d = start + timedelta(days=i)
-        phase = phase_on(start, d)
+        d = display_start + timedelta(days=i)
+        phase = phase_on(anchor, d)
         if phase == 0:      # 全天班
             if cfg["full_shift_cancel_on_holiday"] and d in off_days:
                 continue
